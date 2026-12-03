@@ -34,11 +34,12 @@ public:
   const char *ipv4_proxy;
   const char *ipv6_proxy;
   std::set<uint64_t> filter_whitelist;
+  std::vector<std::string> bootstrap_hosts;
 
   CDnsSeedOpts() : nThreads(96), nDnsThreads(4), nPort(53), mbox(NULL), ns(NULL), host(NULL), tor(NULL), fUseSimpleLog(false), fUseTestNet(false), fWipeBan(false), fWipeIgnore(false), ipv4_proxy(NULL), ipv6_proxy(NULL) {}
 
   void ParseCommandLine(int argc, char **argv) {
-    static const char *help = "Dash-seeder\n"
+    static const char *help = "AdsCoin-seeder\n"
                               "Usage: %s -h <host> -n <ns> [-m <mbox>] [-t <threads>] [-p <port>]\n"
                               "\n"
                               "Options:\n"
@@ -55,6 +56,7 @@ public:
                               "-w f1,f2,...    Allow these flag combinations as filters\n"
                               "--simplelog     Do not use advanced stats output, use simple log-like one instead\n"
                               "--testnet       Use testnet\n"
+                              "--bootstrap <host>  Repeatable initial peer hostname or IP (default P2P port)\n"
                               "--wipeban       Wipe list of banned nodes\n"
                               "--wipeignore    Wipe list of ignored nodes\n"
                               "-?, --help      Show this text\n"
@@ -64,6 +66,7 @@ public:
     while(1) {
       static struct option long_options[] = {
         {"host", required_argument, 0, 'h'},
+        {"bootstrap", required_argument, 0, 'b'},
         {"ns",   required_argument, 0, 'n'},
         {"mbox", required_argument, 0, 'm'},
         {"seconds", required_argument, 0, 's'},
@@ -85,6 +88,10 @@ public:
       int c = getopt_long(argc, argv, "h:n:m:s:t:p:d:o:i:k:w:?", long_options, &option_index);
       if (c == -1) break;
       switch (c) {
+        case 'b': {
+          bootstrap_hosts.push_back(optarg);
+          break;
+        }
         case 'h': {
           host = optarg;
           break;
@@ -356,15 +363,15 @@ extern "C" void* ThreadDumper(void*) {
       vector<CAddrReport> v = db.GetAll();
       if (v.empty()) continue;
       sort(v.begin(), v.end(), StatCompare);
-      FILE *f = fopen("dnsseed.dat.new","w+");
+      FILE *f = fopen((fTestNet ? "adscoin-test-seed.dat.new" : "adscoin-main-seed.dat.new"),"w+");
       if (f) {
         {
           CAutoFile cf(f);
           cf << db;
         }
-        rename("dnsseed.dat.new", "dnsseed.dat");
+        rename((fTestNet ? "adscoin-test-seed.dat.new" : "adscoin-main-seed.dat.new"), (fTestNet ? "adscoin-test-seed.dat" : "adscoin-main-seed.dat"));
       }
-      FILE *d = fopen("dnsseed.dump", "w");
+      FILE *d = fopen((fTestNet ? "adscoin-test-seed.dump" : "adscoin-main-seed.dump"), "w");
       if (!d) {
         perror("fopen(dnsseed.dump, w)");
         continue;
@@ -427,24 +434,15 @@ extern "C" void* ThreadStats(void*) {
   return nullptr;
 }
 
-static const string mainnet_seeds[] = {"dnsseed.dash.org", "dnsseed.dashdot.io", "dnsseed.masternode.io", ""};
-static const string testnet_seeds[] = {"testnet-seed.dash.org", "testnet-seed.dashdot.io", "test.dnsseed.masternode.io", ""};
-static const string *seeds = mainnet_seeds;
+static std::vector<std::string> bootstrap_hosts;
 
 extern "C" void* ThreadSeeder(void*) {
-  // When all seeders are down we need some reliable nodes to get initial addresses from.
-  // Uncomment corresponding line and replace "some...ip" string with an IP of a good peer.
-  if (fTestNet) {
-    // db.Add(CService("sometestnnetnodeip", 19999), true);
-  } else {
-    // db.Add(CService("somemainnnetnodeip", 9999), true);
-  }
   do {
-    for (int i=0; seeds[i] != ""; i++) {
+    for (const auto& host : bootstrap_hosts) {
       vector<CNetAddr> ips;
-      LookupHost(seeds[i].c_str(), ips);
-      for (vector<CNetAddr>::iterator it = ips.begin(); it != ips.end(); it++) {
-        db.Add(CService(*it, GetDefaultPort()), true);
+      LookupHost(host.c_str(), ips);
+      for (const auto& ip : ips) {
+        if (ip.IsRoutable()) db.Add(CService(ip, GetDefaultPort()), true);
       }
     }
     Sleep(1800000);
@@ -457,6 +455,11 @@ int main(int argc, char **argv) {
   setbuf(stdout, NULL);
   CDnsSeedOpts opts;
   opts.ParseCommandLine(argc, argv);
+  bootstrap_hosts = opts.bootstrap_hosts;
+  if (bootstrap_hosts.empty()) {
+    fprintf(stderr, "No bootstrap hosts configured; use --bootstrap for a reachable AdsCoin peer.\\n");
+    return 1;
+  }
   printf("Supporting whitelisted filters: ");
   for (std::set<uint64_t>::const_iterator it = opts.filter_whitelist.begin(); it != opts.filter_whitelist.end(); it++) {
       if (it != opts.filter_whitelist.begin()) {
@@ -490,11 +493,10 @@ int main(int argc, char **argv) {
   bool fDNS = true;
   if (opts.fUseTestNet) {
       printf("Using testnet.\n");
-      pchMessageStart[0] = 0xce;
-      pchMessageStart[1] = 0xe2;
-      pchMessageStart[2] = 0xca;
-      pchMessageStart[3] = 0xff;
-      seeds = testnet_seeds;
+      pchMessageStart[0] = 0xa8;
+      pchMessageStart[1] = 0xd3;
+      pchMessageStart[2] = 0x91;
+      pchMessageStart[3] = 0xe5;
       fTestNet = true;
   }
   if (!opts.ns) {
@@ -509,7 +511,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "No e-mail address set. Please use -m.\n");
     exit(1);
   }
-  FILE *f = fopen("dnsseed.dat","r");
+  FILE *f = fopen((fTestNet ? "adscoin-test-seed.dat" : "adscoin-main-seed.dat"),"r");
   if (f) {
     printf("Loading dnsseed.dat...");
     CAutoFile cf(f);
