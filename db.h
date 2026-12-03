@@ -16,7 +16,8 @@
 
 static inline int GetRequireHeight(const bool testnet = fTestNet)
 {
-    return testnet ? 40000 : 1080000;
+    (void)testnet;
+    return 0; // Bootstrap: a genesis-only node may be discovered.
 }
 
 std::string static inline ToString(const CService &ip) {
@@ -104,8 +105,8 @@ public:
     if (ip.GetPort() != GetDefaultPort()) return false;
     if (!(services & NODE_NETWORK)) return false;
     if (!ip.IsRoutable()) return false;
-    if (clientVersion && clientVersion < REQUIRE_VERSION) return false;
-    if (blocks && blocks < GetRequireHeight()) return false;
+    if (clientVersion < REQUIRE_VERSION) return false;
+    if (blocks < GetRequireHeight()) return false;
 
     if (total <= 3 && success * 2 >= total) return true;
 
